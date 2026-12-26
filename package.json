@@ -1,0 +1,52 @@
+{
+  "name": "mailculvert",
+  "version": "0.1.0",
+  "description": "Send email through your own free accounts, with quotas and failover. A library, not a server.",
+  "keywords": [
+    "email",
+    "smtp",
+    "gmail",
+    "resend",
+    "brevo",
+    "mailjet",
+    "mailgun",
+    "sendgrid",
+    "postmark",
+    "failover",
+    "quota"
+  ],
+  "license": "Apache-2.0",
+  "author": "Ghalmas Shanditya Putra Agung",
+  "type": "commonjs",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22.13"
+  },
+  "packageManager": "pnpm@12.30.1",
+  "scripts": {
+    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc",
+    "check": "pnpm build && tsc -p test",
+    "test": "pnpm build && node --test \"test/*.test.mts\"",
+    "prepack": "pnpm build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "mysql2": "^3.27.0",
+    "pg": "^8.23.1",
+    "typescript": "^7.1.2"
+  }
+}
