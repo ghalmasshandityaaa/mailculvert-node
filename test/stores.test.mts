@@ -57,9 +57,9 @@ test('files: only the owner reads them, git does not see them, and old ones go a
   for (const name of [stale, fresh]) writeFileSync(join(root, name), '');
   utimesSync(join(root, stale), 0, 0);
   const store = fileStore(root);
-  for (let version = 0; version < 20; version++) await store.save('key', '1', version);
+  for (let version = 0; version < 40; version++) await store.save('key', '1', version);
   const files = readdirSync(root).filter((name) => name.endsWith('.json'));
-  assert.equal(files.length, 8);
+  assert.equal(files.length, 32);
   assert.ok(files.every((name) => /^[0-9a-f]{64}\.\d+\.json$/.test(name) && hasMode(join(root, name), 0o600)));
   assert.equal(readFileSync(join(root, '.gitignore'), 'utf8'), '*\n');
   assert.deepEqual(
@@ -111,14 +111,14 @@ for (const [when, first] of [
     fs.linkSync = (from, to) => {
       fs.linkSync = link;
       if (first === 2) link(from, to);
-      for (let version = first; version < 12; version++) others.push(fast.save('key', `fast${version}`, version));
+      for (let version = first; version < 40; version++) others.push(fast.save('key', `fast${version}`, version));
       if (first === 1) link(from, to);
     };
     await assert.rejects(slow.save('key', 'slow', 1), /nobody knows whether this change counted/);
     assert.ok((await Promise.all(others)).every(Boolean));
-    assert.deepEqual(await slow.load('key'), { value: 'fast11', version: 12 });
-    assert.ok(await slow.save('key', 'next', 12));
-    assert.equal(readdirSync(root).filter((name) => name.endsWith('.json')).length, 8, 'the old number is gone');
+    assert.deepEqual(await slow.load('key'), { value: 'fast39', version: 40 });
+    assert.ok(await slow.save('key', 'next', 40));
+    assert.equal(readdirSync(root).filter((name) => name.endsWith('.json')).length, 32, 'the old number is gone');
   });
 }
 

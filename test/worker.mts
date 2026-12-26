@@ -20,7 +20,8 @@ const mailculvert = new Mailculvert({ accounts: [brevo(url, { limits: [{ max, pe
 const one = () =>
   mailculvert.send({ ...MESSAGE, idempotencyKey }).then(
     () => 'accepted',
-    (error: unknown) => (error instanceof MailculvertError ? error.code : String(error)),
+    // Nobody expects a `store` error here, so it says what happened.
+    (error: unknown) => (error instanceof MailculvertError && error.code !== 'store' ? error.code : String(error)),
   );
 console.log(JSON.stringify(await Promise.all(Array.from({ length: messages }, one))));
 await close();

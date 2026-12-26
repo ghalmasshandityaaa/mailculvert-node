@@ -17,8 +17,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { textOf } from '../net.js';
 import type { Store } from './store.js';
 
-/** How many versions of a document stay on the disk. */
-const KEPT = 8;
+/** How many versions of a document stay on the disk. On a busy machine others can write 8 while one process waits. */
+const KEPT = 32;
 const LEFT_OVER = 3_600_000;
 /** How long Windows may keep a file from us, in milliseconds. */
 const PATIENCE = 1000;
