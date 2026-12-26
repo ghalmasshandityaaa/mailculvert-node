@@ -85,10 +85,14 @@ for (const { place, skip } of shared(directory)) {
         }
         await Promise.all(children.map((child) => child.signalCode ?? child.exitCode ?? once(child, 'close')));
       }
+      const next = () => start({ ...work, messages: 1 }).outcomes;
+      // A database may still carry out the last statement of a killed process, which counts one more. After another
+      // save it cannot: the version that it replaces is no longer the current one.
+      assert.deepEqual(await next(), ['accepted']);
       const sent = server.requests.length;
       const used = await usedIn(place);
       assert.ok(used >= sent, `${used} counted, ${sent} sent`);
-      assert.deepEqual(await start({ ...work, messages: 1 }).outcomes, ['accepted']);
+      assert.deepEqual(await next(), ['accepted']);
       assert.equal(await usedIn(place), used + 1, 'the next process goes on');
     },
   );

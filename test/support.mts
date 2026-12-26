@@ -16,7 +16,14 @@ mkdirSync(scratch, { recursive: true });
 /** Goes away after the tests of the file. */
 export function directory(): string {
   const path = mkdtempSync(join(scratch, 'd-'));
-  after(() => rmSync(path, { recursive: true, force: true }));
+  after(() => {
+    try {
+      rmSync(path, { recursive: true, force: true });
+    } catch (error) {
+      // A SQLite store has no `close`, and Windows does not delete an open file.
+      if (process.platform !== 'win32') throw error;
+    }
+  });
   return path;
 }
 
