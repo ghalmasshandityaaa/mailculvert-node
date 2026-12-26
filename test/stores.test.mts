@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs, { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -44,38 +45,57 @@ for (const { place, skip } of [{ place: memory, skip: false }, ...shared(directo
   });
 }
 
-const mode = (path: string) => statSync(path).mode & 0o777;
+const isWindows = process.platform === 'win32';
+/** Windows has no such modes. */
+const hasMode = (path: string, mode: number) => isWindows || (statSync(path).mode & 0o777) === mode;
 
-test(
-  'files: only the owner reads them, git does not see them, and old ones go away',
-  { skip: process.platform === 'win32' },
-  async () => {
-    const root = join(directory(), 'a', 'b');
-    mkdirSync(root, { recursive: true, mode: 0o700 });
-    const left = (digit: string) => `${digit.repeat(64)}.${randomUUID()}.tmp`;
-    const [stale, fresh] = [left('a'), left('b')];
-    for (const name of [stale, fresh]) writeFileSync(join(root, name), '');
-    utimesSync(join(root, stale), 0, 0);
-    const store = fileStore(root);
-    for (let version = 0; version < 20; version++) await store.save('key', '1', version);
-    const files = readdirSync(root).filter((name) => name.endsWith('.json'));
-    assert.equal(files.length, 8);
-    assert.ok(files.every((name) => /^[0-9a-f]{64}\.\d+\.json$/.test(name) && mode(join(root, name)) === 0o600));
-    assert.equal(readFileSync(join(root, '.gitignore'), 'utf8'), '*\n');
-    assert.deepEqual(
-      readdirSync(root).filter((name) => name.endsWith('.tmp')),
-      [fresh],
-    );
-    const shared = directory();
-    writeFileSync(join(shared, 'report.tmp'), '');
-    utimesSync(join(shared, 'report.tmp'), 0, 0);
-    await fileStore(shared).load('key');
-    assert.deepEqual(readdirSync(shared), ['report.tmp']);
-    const made = join(directory(), 'made');
-    await fileStore(made).load('key');
-    assert.equal(mode(made), 0o700);
-  },
-);
+test('files: only the owner reads them, git does not see them, and old ones go away', async () => {
+  const root = join(directory(), 'a', 'b');
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const left = (digit: string) => `${digit.repeat(64)}.${randomUUID()}.tmp`;
+  const [stale, fresh] = [left('a'), left('b')];
+  for (const name of [stale, fresh]) writeFileSync(join(root, name), '');
+  utimesSync(join(root, stale), 0, 0);
+  const store = fileStore(root);
+  for (let version = 0; version < 20; version++) await store.save('key', '1', version);
+  const files = readdirSync(root).filter((name) => name.endsWith('.json'));
+  assert.equal(files.length, 8);
+  assert.ok(files.every((name) => /^[0-9a-f]{64}\.\d+\.json$/.test(name) && hasMode(join(root, name), 0o600)));
+  assert.equal(readFileSync(join(root, '.gitignore'), 'utf8'), '*\n');
+  assert.deepEqual(
+    readdirSync(root).filter((name) => name.endsWith('.tmp')),
+    [fresh],
+  );
+  const shared = directory();
+  writeFileSync(join(shared, 'report.tmp'), '');
+  utimesSync(join(shared, 'report.tmp'), 0, 0);
+  await fileStore(shared).load('key');
+  assert.deepEqual(readdirSync(shared), ['report.tmp']);
+  const made = join(directory(), 'made');
+  await fileStore(made).load('key');
+  assert.ok(hasMode(made, 0o700));
+});
+
+test('files: what Windows holds for a moment is tried again, and a link counts once', { skip: !isWindows }, async (t) => {
+  const { linkSync, readFileSync, rmSync } = fs;
+  t.after(() => Object.assign(fs, { linkSync, readFileSync, rmSync }));
+  const held = () => {
+    throw Object.assign(new Error('held'), { code: 'EPERM' });
+  };
+  const once = (name: 'linkSync' | 'readFileSync', first: (...all: any[]) => void) => {
+    const usual = fs[name];
+    Object.assign(fs, { [name]: (...all: any[]) => (Object.assign(fs, { [name]: usual }), first(...all)) });
+  };
+  const store = fileStore(directory());
+  once('linkSync', held);
+  assert.ok(await store.save('key', 'first', 0));
+  once('linkSync', (from, to) => (linkSync(from, to), held()));
+  assert.ok(await store.save('key', 'second', 1), 'the link is there although the answer was an error');
+  once('readFileSync', held);
+  assert.deepEqual(await store.load('key'), { value: 'second', version: 2 });
+  fs.rmSync = held;
+  assert.ok(await store.save('key', 'third', 2), 'the temporary file stays');
+});
 
 for (const [when, first] of [
   ['before it creates its version, whose number is free again', 1],
@@ -108,7 +128,9 @@ test('files: a directory that cannot be used sends nothing and says what to do',
   writeFileSync(join(base, 'file'), '');
   const locked = join(base, 'locked');
   mkdirSync(locked);
-  chmodSync(locked, 0o500);
+  // Nobody may create files or directories in it.
+  if (isWindows) execFileSync('icacls', [locked, '/deny', '*S-1-1-0:(WD,AD)'], { stdio: 'pipe' });
+  else chmodSync(locked, 0o500);
   const roots = [join(base, 'file', 'x'), ...(process.getuid?.() === 0 ? [] : [locked, join(locked, 'x')])];
   for (const root of roots) {
     const mailculvert = new Mailculvert({ accounts: [brevo(server.url)], store: fileStore(root) });

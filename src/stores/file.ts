@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import { textOf } from '../net.js';
 import type { Store } from './store.js';
@@ -19,10 +20,19 @@ import type { Store } from './store.js';
 /** How many versions of a document stay on the disk. */
 const KEPT = 8;
 const LEFT_OVER = 3_600_000;
+/** How long Windows may keep a file from us, in milliseconds. */
+const PATIENCE = 1000;
 /** Only names of our own form are touched: the directory may hold files of others. */
 const OURS = /^[0-9a-f]{64}\.(?:\d+\.json|[0-9a-f-]{36}\.tmp)$/;
 
 const codeOf = (error: unknown) => (error as NodeJS.ErrnoException).code;
+
+/**
+ * On Windows a file that another process is just deleting, or that a virus scanner looks at, answers "access denied" or
+ * "sharing violation". That passes within moments; a real lack of permission looks the same and stays.
+ */
+const isHeld = (error: unknown) =>
+  process.platform === 'win32' && ['EPERM', 'EACCES', 'EBUSY'].includes(codeOf(error) ?? '');
 
 /**
  * Files in a directory, for all processes of one machine.
@@ -49,14 +59,21 @@ export function fileStore(directory = '.mailculvert'): Store {
       .sort((a, b) => b - a);
   const pathOf = (name: string, version: number) => join(root, `${name}.${version}.json`);
 
-  const attempt = <T>(work: () => T): T => {
-    try {
-      open();
-      return work();
-    } catch (error) {
-      // The advice comes before the reason, because a long text is cut.
-      const message = `cannot keep the state in ${root}: choose another directory with fileStore('...'), or a database (${textOf(error)})`;
-      throw new Error(message, { cause: error });
+  /** `work` begins anew with a fresh look at the directory while Windows holds a file. */
+  const attempt = async <T>(work: () => T): Promise<T> => {
+    const end = performance.now() + PATIENCE;
+    for (;;) {
+      try {
+        open();
+        return work();
+      } catch (error) {
+        if (!isHeld(error) || performance.now() > end) {
+          // The advice comes before the reason, because a long text is cut.
+          const message = `cannot keep the state in ${root}: choose another directory with fileStore('...'), or a database (${textOf(error)})`;
+          throw new Error(message, { cause: error });
+        }
+      }
+      await sleep(5 + Math.random() * 45);
     }
   };
 
@@ -67,7 +84,7 @@ export function fileStore(directory = '.mailculvert'): Store {
     if (files.every((name) => OURS.test(name))) writeFileSync(join(root, '.gitignore'), '*\n', { mode: 0o600 });
     for (const file of files.filter((name) => OURS.test(name) && name.endsWith('.tmp'))) {
       const { mtimeMs } = statSync(join(root, file), { throwIfNoEntry: false }) ?? {};
-      if (mtimeMs !== undefined && Date.now() - mtimeMs > LEFT_OVER) rmSync(join(root, file), { force: true });
+      if (mtimeMs !== undefined && Date.now() - mtimeMs > LEFT_OVER) removeQuietly(join(root, file));
     }
     isOpen = true;
   };
@@ -96,17 +113,26 @@ export function fileStore(directory = '.mailculvert'): Store {
       write(temporary, JSON.stringify({ key, version, value }));
       linkSync(temporary, pathOf(name, version));
     } catch (error) {
-      if (codeOf(error) === 'EEXIST') return false;
-      throw error;
+      // A second name means that the link is there, whatever the answer was: nobody else links this file.
+      if (statSync(temporary, { throwIfNoEntry: false })?.nlink !== 2) {
+        if (codeOf(error) === 'EEXIST') return false;
+        throw error;
+      }
     } finally {
-      rmSync(temporary, { force: true });
+      removeQuietly(temporary);
     }
     syncDirectory(root);
-    const all = versions(name);
+    let all: number[];
+    try {
+      all = versions(name);
+    } catch (error) {
+      // The document has been saved. Without the code of the error `attempt` does not save it again.
+      throw new Error(textOf(error));
+    }
     // This process stood still while others went on. Either they built on this version, or its number was free again
     // and nobody will read it. Nothing here tells which, and "somebody was faster" could count a change twice.
     if (all[0]! - version >= KEPT) throw new Error('others were so fast that nobody knows whether this change counted');
-    for (const old of all.filter((one) => one <= version - KEPT)) removeOld(pathOf(name, old));
+    for (const old of all.filter((one) => one <= version - KEPT)) removeQuietly(pathOf(name, old));
     return true;
   };
 
@@ -153,11 +179,11 @@ function syncDirectory(path: string): void {
   }
 }
 
-/** The document has been saved, so nothing here may fail. Windows keeps a file that somebody reads. */
-function removeOld(path: string): void {
+/** What is not needed any more must not fail what has been done. Windows keeps a file that somebody reads. */
+function removeQuietly(path: string): void {
   try {
     rmSync(path, { force: true });
   } catch {
-    // The next save tries again.
+    // The next save, or the next process an hour later, tries again.
   }
 }
